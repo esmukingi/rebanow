@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const { pool } = require('../config/database');
 const { createSlug, parsePagination, buildPagination } = require('../utils/helpers');
 const { AppError } = require('../middleware/errorHandler');
+const { cloudinaryUpload } = require('../middleware/upload');
 
 async function login(req, res, next) {
   try {
@@ -18,15 +19,43 @@ async function login(req, res, next) {
   } catch (error) { next(error); }
 }
 
-// Handle poster image upload (local storage)
+// Handle poster image upload (Cloudinary only - no fallback)
 async function uploadPoster(req, res, next) {
   try {
+    console.log('=== UPLOAD POSTER REQUEST ===');
+    console.log('req.file:', req.file);
+    console.log('Request headers:', req.headers['content-type']);
+    
     if (!req.file) throw new AppError('No file uploaded', 400);
-    // Return the full URL including server address
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
-    const imageUrl = `${baseUrl}/uploads/${req.file.filename}`;
+    
+    console.log('File details:', {
+      originalname: req.file.originalname,
+      mimetype: req.file.mimetype,
+      size: req.file.size,
+      path: req.file.path
+    });
+    
+    // Upload to Cloudinary only (no fallback to local storage)
+    const result = await cloudinaryUpload(req.file);
+    const imageUrl = result.secure_url;
+    
+    console.log('Cloudinary result:', result);
+    console.log('Image URL:', imageUrl);
+    console.log('=== UPLOAD POSTER SUCCESS ===');
+    
     res.json({ success: true, data: { url: imageUrl } });
-  } catch (error) { next(error); }
+  } catch (error) {
+    console.error('=== UPLOAD POSTER ERROR ===');
+    console.error('Error name:', error.name);
+    console.error('Error message:', error.message);
+    console.error('Error code:', error.code);
+    console.error('Error stack:', error.stack);
+    // Ensure we send JSON error response
+    res.status(error.statusCode || 500).json({ 
+      success: false, 
+      error: { message: error.message || 'Upload failed' } 
+    });
+  }
 }
 
 async function getDashboardStats(req, res, next) {
@@ -59,18 +88,74 @@ async function listMovies(req, res, next) {
 }
 
 async function createMovie(req, res, next) {
+  const startTime = Date.now();
   try {
+    console.log('=== CREATE MOVIE REQUEST ===');
+    console.log('Body:', JSON.stringify(req.body, null, 2));
+    console.log('Headers:', JSON.stringify(req.headers, null, 2));
+    console.log('Timestamp:', new Date().toISOString());
+    
     const { title, description, poster_url, video_source_id, translator_name, category_id, status } = req.body;
+    
+    console.log('Parsed fields:');
+    console.log('- title:', title);
+    console.log('- poster_url:', poster_url);
+    console.log('- video_source_id:', video_source_id);
+    console.log('- translator_name:', translator_name);
+    console.log('- category_id:', category_id);
+    console.log('- status:', status);
+    
     if (!title) throw new AppError('Title is required', 400);
     if (!poster_url) throw new AppError('Poster image is required', 400);
     if (!video_source_id) throw new AppError('YouTube video ID is required', 400);
+    
+    console.log('Creating movie with:', { title, poster_url, video_source_id, translator_name, category_id, status });
+    
     const slug = createSlug(title);
+    
+    // Check for existing slug first
+    console.log('Checking for existing slug:', slug);
     const [existing] = await pool.query(`SELECT id FROM movies WHERE slug = ?`, [slug]);
     const finalSlug = existing.length > 0 ? `${slug}-${Date.now()}` : slug;
-    const [result] = await pool.query(`INSERT INTO movies (title, slug, description, poster_url, video_source_id, translator_name, category_id, status, views) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`, [title, finalSlug, description || null, poster_url, video_source_id, translator_name || null, category_id || null, status || 'pending']);
-    const [newMovie] = await pool.query(`SELECT m.*, c.name AS category_name FROM movies m LEFT JOIN categories c ON m.category_id = c.id WHERE m.id = ?`, [result.insertId]);
+    
+    console.log('Inserting into database with slug:', finalSlug);
+    console.log('DB Query Start Time:', Date.now() - startTime, 'ms');
+    
+    const [result] = await pool.query(
+      `INSERT INTO movies (title, slug, description, poster_url, video_source_id, translator_name, category_id, status, views) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+      [title, finalSlug, description || null, poster_url, video_source_id, translator_name || null, category_id || null, status || 'pending']
+    );
+    
+    console.log('DB Query End Time:', Date.now() - startTime, 'ms');
+    console.log('Insert result, insertId:', result.insertId);
+    
+    if (!result.insertId) {
+      throw new AppError('Failed to insert movie into database', 500);
+    }
+    
+    const [newMovie] = await pool.query(
+      `SELECT m.*, c.name AS category_name FROM movies m LEFT JOIN categories c ON m.category_id = c.id WHERE m.id = ?`,
+      [result.insertId]
+    );
+    
+    console.log('Created movie:', JSON.stringify(newMovie[0], null, 2));
+    console.log('=== CREATE MOVIE SUCCESS ===');
+    console.log('Total Time:', Date.now() - startTime, 'ms');
+    
     res.status(201).json({ success: true, data: newMovie[0] });
-  } catch (error) { next(error); }
+  } catch (error) { 
+    console.error('=== CREATE MOVIE ERROR ===');
+    console.error('Error name:', error.name);
+    console.error('Error message:', error.message);
+    console.error('Error code:', error.code);
+    console.error('Error stack:', error.stack);
+    console.error('Total Time before error:', Date.now() - startTime, 'ms');
+    // Ensure we send proper JSON error response
+    res.status(error.statusCode || 500).json({ 
+      success: false, 
+      error: { message: error.message || 'Failed to create movie' } 
+    });
+  }
 }
 
 async function updateMovie(req, res, next) {

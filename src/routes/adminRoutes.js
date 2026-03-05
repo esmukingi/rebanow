@@ -5,6 +5,13 @@ const categoriesController = require('../controllers/categoriesController');
 const { verifyToken } = require('../middleware/auth');
 const { upload } = require('../middleware/upload');
 
+// Debug middleware to log all requests
+router.use((req, res, next) => {
+  console.log(`[ROUTE] ${req.method} ${req.originalUrl}`);
+  console.log(`[ROUTE] Headers:`, JSON.stringify(req.headers, null, 2));
+  next();
+});
+
 // Public routes
 router.post('/login', adminController.login);
 
